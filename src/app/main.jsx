@@ -23574,12 +23574,12 @@ const CreateTaskModal = ({
       onOpenChange={(open) => { if (!open) onClose?.(); }}
       aria-labelledby={dialogTitleId}
       width="42rem"
-      maxHeight="90dvh"
+      maxHeight="100dvh"
       padding={0}
       purpose="form"
     >
       <div
-        className={`bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-2xl border flex flex-col overflow-visible outline-none ${fileOver ? "border-blue-400 dark:border-blue-500" : "border-slate-200 dark:border-slate-800"}`}
+        className={`bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-2xl max-h-dvh border flex flex-col overflow-y-auto outline-none ${fileOver ? "border-blue-400 dark:border-blue-500" : "border-slate-200 dark:border-slate-800"}`}
         onDragEnter={(event) => {
           if (!hasFileDrag(event)) return;
           event.preventDefault();
@@ -24535,7 +24535,7 @@ const CreateTaskModal = ({
         )}
 
         {/* Footer */}
-        <div className="border-t border-slate-100 dark:border-slate-800 px-6 py-4 flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/50 rounded-b-2xl">
+        <div className="sticky bottom-0 z-10 shrink-0 border-t border-slate-100 dark:border-slate-800 px-6 py-4 flex items-center justify-between bg-white dark:bg-slate-900 rounded-b-2xl">
           <AstryxButton
             label="Cancelar"
             variant="ghost"
