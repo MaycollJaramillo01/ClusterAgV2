@@ -1143,13 +1143,14 @@ router.get('/_sync', asyncHandler(async (req, res) => {
 router.get('/:collectionName', asyncHandler(async (req, res) => {
     const { collectionName, userRecord } = ensureCollectionReadPermission(req);
     const mustFilterChat = collectionName === 'client_chats' && !canManageChatGroups(userRecord);
+    const limitCount = resolveListLimit(collectionName, req.query.limit);
+    const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
     let records = await listRecords({
         collectionName,
         sortBy: String(req.query.orderBy || 'updatedAt'),
         sortDirection: String(req.query.orderDir || 'asc'),
-        limitCount: mustFilterChat
-            ? undefined
-            : resolveListLimit(collectionName, req.query.limit),
+        limitCount: mustFilterChat ? undefined : limitCount,
+        offsetCount: mustFilterChat ? 0 : offset,
         dateFrom: req.query.dateFrom ? String(req.query.dateFrom) : undefined,
         dateTo: req.query.dateTo ? String(req.query.dateTo) : undefined,
         includeOpenBefore: req.query.includeOpenBefore === '1'
@@ -1158,8 +1159,11 @@ router.get('/:collectionName', asyncHandler(async (req, res) => {
     if (mustFilterChat) {
         const access = await loadChatGroupAccess(userRecord, records);
         records = records.filter((record) => access.clientIds.has(String(record.clientId || '')));
-        records = records.slice(0, resolveListLimit(collectionName, req.query.limit));
+        records = records.slice(offset, offset + limitCount);
     }
+    // Measured before the per-user filters below, so a filtered page never ends paging early.
+    // Collections with a smaller hard cap (audit_logs, chats) never page.
+    const hasMore = records.length === limitCount && limitCount === Number(req.query.limit);
 
     if (collectionName === 'users' && mustScopeUsersToSelf(userRecord)) {
         records = records.filter((record) => canUpdateOwnUser(userRecord, record));
@@ -1174,7 +1178,7 @@ router.get('/:collectionName', asyncHandler(async (req, res) => {
         ));
     }
 
-    res.json({ records });
+    res.json({ records, hasMore });
 }));
 
 router.get('/:collectionName/:recordId', asyncHandler(async (req, res) => {

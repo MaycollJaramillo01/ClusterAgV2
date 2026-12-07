@@ -266,3 +266,57 @@ test('chat uploads require membership in the conversation', async () => {
     assert.equal(allowed.status, 200);
     assert.ok(String(allowed.payload?.key || '').startsWith('chats/client-chat-upload/'));
 });
+
+test('chunked uploads assemble out of order and open ranges are capped for players', async () => {
+    const chunkBytes = 3 * 1024 * 1024;
+    const bytes = Buffer.alloc(chunkBytes + 2 * 1024 * 1024);
+    for (let index = 0; index < bytes.length; index += 1) bytes[index] = index % 251;
+    await createRecord({
+        collectionName: 'editing',
+        recordId: 'task-big',
+        payload: { title: 'Video grande', status: 'editar', attachments: [] }
+    });
+    const signed = await request('/api/uploads/sign', {
+        token: editorToken,
+        method: 'POST',
+        body: { collectionName: 'editing', taskId: 'task-big', fileName: 'largo.mp4', contentType: 'video/mp4', size: bytes.length }
+    });
+    assert.equal(signed.status, 200);
+    const putPart = async (part) => {
+        const url = new URL(signed.payload.uploadUrl);
+        url.searchParams.set('part', String(part));
+        const response = await fetch(url, {
+            method: 'PUT',
+            headers: { cookie: `cluster_session=${editorToken}`, 'content-type': 'application/octet-stream' },
+            body: bytes.subarray(part * chunkBytes, Math.min(bytes.length, (part + 1) * chunkBytes))
+        });
+        assert.equal(response.status, 200);
+        return response.json();
+    };
+    assert.equal((await putPart(1)).complete, false);
+    assert.equal((await putPart(0)).complete, true);
+
+    const blobUrl = `${baseUrl}/api/uploads/blob?key=${encodeURIComponent(signed.payload.key)}`;
+    const head = await fetch(blobUrl, { headers: { cookie: `cluster_session=${editorToken}`, range: 'bytes=0-' } });
+    assert.equal(head.status, 206);
+    const capped = 4 * 1024 * 1024;
+    assert.equal(head.headers.get('content-range'), `bytes 0-${capped - 1}/${bytes.length}`);
+    assert.deepEqual(Buffer.from(await head.arrayBuffer()), bytes.subarray(0, capped));
+    const tail = await fetch(blobUrl, { headers: { cookie: `cluster_session=${editorToken}`, range: `bytes=${capped}-` } });
+    assert.deepEqual(Buffer.from(await tail.arrayBuffer()), bytes.subarray(capped));
+});
+
+test('collection lists page with offset and report hasMore', async () => {
+    const all = await request('/api/collections/editing', { token: editorToken });
+    assert.equal(all.status, 200);
+    assert.ok(all.payload.records.length >= 2);
+    const ids = [];
+    for (let offset = 0; ; offset += 1) {
+        const page = await request(`/api/collections/editing?limit=1&offset=${offset}`, { token: editorToken });
+        ids.push(...page.payload.records.map((record) => record.id));
+        if (!page.payload.hasMore) break;
+    }
+    assert.deepEqual(ids, all.payload.records.map((record) => record.id));
+    const capped = await request('/api/collections/audit_logs?limit=2000', { token: editorToken });
+    assert.equal(capped.payload?.hasMore ?? false, false);
+});

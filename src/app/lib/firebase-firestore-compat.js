@@ -10,6 +10,7 @@ const DEFAULT_POLL_MS = 120000;
 const ROOM_POLL_MS = 5000;
 const CHAT_POLL_MS = 10000;
 const IDLE_AFTER_MS = 240000;
+const LIST_PAGE_SIZE = 2000;
 const TASK_COLLECTIONS = TASK_WINDOW_COLLECTIONS;
 const STATIC_COLLECTIONS = new Set(['clients', 'client_plans', 'events', 'managers', 'editors', 'users', 'client_chats', 'chat_reads', 'chat_mutes', 'chat_hidden', 'chat_reactions', 'chat_pins', 'chat_stickers', 'team_groups']);
 const LIVE_COLLECTION_BY_VIEW = {
@@ -138,8 +139,21 @@ const fetchRecords = async (ref) => {
         params.set('dateTo', baseWindow.dateTo);
         params.set('includeOpenBefore', '1');
     }
-    const payload = await apiFetch(`/api/collections/${collectionName}?${params.toString()}`);
-    return Array.isArray(payload?.records) ? payload.records : [];
+    if (options.limit) {
+        const payload = await apiFetch(`/api/collections/${collectionName}?${params.toString()}`);
+        return Array.isArray(payload?.records) ? payload.records : [];
+    }
+    // Page unbounded reads: the server caps each response, and full task history
+    // is larger than one serverless response (4.5 MB on Vercel).
+    const byId = new Map();
+    params.set('limit', String(LIST_PAGE_SIZE));
+    for (let offset = 0; ; offset += LIST_PAGE_SIZE) {
+        params.set('offset', String(offset));
+        const payload = await apiFetch(`/api/collections/${collectionName}?${params.toString()}`);
+        (Array.isArray(payload?.records) ? payload.records : []).forEach((record) => byId.set(record.id, record));
+        if (!payload?.hasMore) break;
+    }
+    return [...byId.values()];
 };
 
 const notifyListeners = (entry) => {

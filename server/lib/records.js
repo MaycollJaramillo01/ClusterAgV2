@@ -119,6 +119,7 @@ export const listRecords = async ({
     sortBy = 'updatedAt',
     sortDirection = 'asc',
     limitCount,
+    offsetCount = 0,
     dateFrom,
     dateTo,
     includeOpenBefore = false,
@@ -139,15 +140,22 @@ export const listRecords = async ({
 
     const sortColumn = SORT_COLUMN_BY_FIELD[sortBy];
     if (sortColumn) {
-        query.orderBy(sortColumn, sortDirection === 'desc' ? 'desc' : 'asc');
+        // id breaks ties so offset pages never overlap or skip rows.
+        query.orderBy([
+            { column: sortColumn, order: sortDirection === 'desc' ? 'desc' : 'asc' },
+            { column: 'id', order: 'asc' }
+        ]);
         if (limitCount) query.limit(limitCount);
+        if (offsetCount) query.offset(offsetCount);
         return (await query).map(buildRecord).map(stripHeavyFields);
     }
 
     const rows = await query;
     let records = rows.map(buildRecord).map(stripHeavyFields);
     records = records.sort((left, right) => compareValues(left?.[sortBy], right?.[sortBy], sortDirection));
-    if (limitCount) records = records.slice(0, limitCount);
+    if (offsetCount || limitCount) {
+        records = records.slice(offsetCount || 0, limitCount ? (offsetCount || 0) + limitCount : undefined);
+    }
     return records;
 };
 

@@ -15727,6 +15727,7 @@ const ClientChatView = ({
   const [submitting, setSubmitting] = useState(false);
   const [pending, setPending] = useState([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [composerOver, setComposerOver] = useState(false);
   const [chatAttachmentUrls, setChatAttachmentUrls] = useState({});
   const [fullMap, setFullMap] = useState({});
@@ -16395,7 +16396,8 @@ const ClientChatView = ({
           clientId: activeClient.id,
           file,
         });
-        await putFileToSignedUrl(signed.uploadUrl, file, signed.headers);
+        setUploadProgress(0);
+        await putFileToSignedUrl(signed.uploadUrl, file, signed.headers, setUploadProgress);
         const localPreview =
           isChatImage(contentType) || isChatVideo(contentType) || isChatAudio(contentType)
             ? URL.createObjectURL(file)
@@ -18203,6 +18205,11 @@ const ClientChatView = ({
                           isDisabled={uploading}
                           className={`chat-composer-button flex items-center justify-center disabled:opacity-50 ${attachMenuOpen ? "is-active" : ""}`}
                         />
+                        {uploading && uploadProgress > 0 && (
+                          <Text type="supporting" size="2xs" color="secondary" hasTabularNumbers>
+                            {uploadProgress}%
+                          </Text>
+                        )}
                         {attachMenuOpen && (
                           <div className="chat-picker absolute bottom-full left-0 z-30 mb-2 w-52 py-1">
                             <AstryxButton

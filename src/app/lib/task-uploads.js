@@ -3,6 +3,8 @@ import { apiFetch, buildApiUrl } from './backend-api.js';
 const EMBEDDED_UPLOAD_MAX_BYTES = 3 * 1024 * 1024;
 export const DEFAULT_TASK_UPLOAD_MAX_BYTES = 1_000_000_000;
 const DATABASE_UPLOAD_CHUNK_BYTES = 3 * 1024 * 1024;
+const CHUNK_TIMEOUT_MS = 90_000;
+const CHUNK_ATTEMPTS = 3;
 
 export const TASK_UPLOAD_COLLECTIONS = {
     accountTask: 'account_tasks',
@@ -124,6 +126,13 @@ const putSingleFile = (uploadUrl, file, headers = {}, onProgress, offset = 0, to
             error.code = 'uploads/network';
             reject(error);
         };
+        // A stalled request used to leave the upload spinning forever.
+        xhr.timeout = chunked ? CHUNK_TIMEOUT_MS : 0;
+        xhr.ontimeout = () => {
+            const error = new Error('La subida tardó demasiado. Revisa tu conexión e inténtalo de nuevo.');
+            error.code = 'uploads/timeout';
+            reject(error);
+        };
         xhr.send(file);
     })
 );
@@ -144,7 +153,17 @@ export const putFileToSignedUrl = async (uploadUrl, file, headers = {}, onProgre
         const end = Math.min(file.size, start + DATABASE_UPLOAD_CHUNK_BYTES);
         const partUrl = new URL(parsedUrl.toString());
         partUrl.searchParams.set('part', String(part));
-        await putSingleFile(partUrl.toString(), file.slice(start, end), headers, onProgress, start, file.size, true);
+        // Parts are idempotent on the server (upsert), so a failed one is retried.
+        for (let attempt = 1; ; attempt += 1) {
+            try {
+                await putSingleFile(partUrl.toString(), file.slice(start, end), headers, onProgress, start, file.size, true);
+                break;
+            } catch (error) {
+                const retryable = !error.status || error.status >= 500 || error.status === 429;
+                if (!retryable || attempt >= CHUNK_ATTEMPTS) throw error;
+                await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+            }
+        }
     }
 };
 

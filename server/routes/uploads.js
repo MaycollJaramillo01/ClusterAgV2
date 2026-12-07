@@ -27,6 +27,8 @@ import { parseByteRange } from '../lib/media-bytes.js';
 const router = express.Router();
 const DATABASE_UPLOAD_CHUNK_BYTES = 3 * 1024 * 1024;
 const MEDIA_READ_CHUNK_BYTES = 1024 * 1024;
+// Under Vercel's 4.5 MB response cap.
+const MEDIA_RANGE_MAX_BYTES = 4 * 1024 * 1024;
 
 const readBlobSlice = async (key, start, length) => {
     const sliceSql = db.client.config.client === 'pg'
@@ -253,32 +255,53 @@ router.put('/blob', express.raw({ type: 'application/octet-stream', limit: DATAB
             created_at: nowIso()
         });
 
-        const chunks = await trx('attachment_upload_chunks')
+        // Count parts without reading their bytes: reading every stored chunk on
+        // every request made a large upload quadratic (60 MB video ≈ 630 MB read).
+        const { uploaded } = await trx('attachment_upload_chunks')
             .where({ object_key: key, uploaded_by: String(userRecord.id) })
-            .orderBy('part_index', 'asc');
-        if (chunks.length !== totalParts) {
-            return { complete: false, uploadedParts: chunks.length };
+            .count({ uploaded: '*' })
+            .first();
+        if (Number(uploaded) !== totalParts) {
+            return { complete: false, uploadedParts: Number(uploaded) };
         }
-        if (chunks.some((chunk, index) => Number(chunk.part_index) !== index)) {
-            throw createHttpError(400, 'Faltan fragmentos del archivo.', 'uploads/missing-parts');
-        }
-        const fileData = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk.chunk_data)));
-        if (fileData.length !== Number(session.expected_size)
-            || fileData.length > getMaxUploadBytes(session.collection_name)) {
+        const { sizeSum } = await trx('attachment_upload_chunks')
+            .where({ object_key: key })
+            .sum({ sizeSum: db.raw(db.client.config.client === 'pg' ? 'octet_length(chunk_data)' : 'length(chunk_data)') })
+            .first();
+        const fileSize = Number(sizeSum);
+        if (fileSize !== Number(session.expected_size)
+            || fileSize > getMaxUploadBytes(session.collection_name)) {
             throw createHttpError(413, 'El archivo no coincide con el tamaño permitido.', 'attachment/too-large');
         }
-        await trx('attachment_blobs').insert({
+        const blobRow = {
             key,
             collection_name: session.collection_name,
             parent_id: session.parent_id,
             attachment_id: session.attachment_id,
             file_name: session.file_name,
             content_type: session.content_type,
-            file_data: fileData,
-            file_size: fileData.length,
+            file_size: fileSize,
             uploaded_by: String(userRecord.id),
             created_at: nowIso()
-        });
+        };
+        if (db.client.config.client === 'pg') {
+            // Assemble inside Postgres so the whole file never crosses the function.
+            await trx.raw(
+                `insert into attachment_blobs
+                    (key, collection_name, parent_id, attachment_id, file_name, content_type, file_size, uploaded_by, created_at, file_data)
+                 select ?, ?, ?, ?, ?, ?, ?, ?, ?, string_agg(chunk_data, ''::bytea order by part_index)
+                 from attachment_upload_chunks where object_key = ?`,
+                [...Object.values(blobRow), key]
+            );
+        } else {
+            const chunks = await trx('attachment_upload_chunks')
+                .where({ object_key: key })
+                .orderBy('part_index', 'asc');
+            await trx('attachment_blobs').insert({
+                ...blobRow,
+                file_data: Buffer.concat(chunks.map((chunk) => Buffer.from(chunk.chunk_data)))
+            });
+        }
         await trx('attachment_upload_chunks').where({ object_key: key }).del();
         await trx('attachment_upload_sessions').where({ object_key: key }).del();
         return { complete: true, uploadedParts: totalParts };
@@ -326,7 +349,10 @@ router.get('/blob', asyncHandler(async (req, res) => {
         return;
     }
     const start = range ? range.start : 0;
-    const end = range ? range.end : size - 1;
+    // Players ask for "bytes=0-"; answering with the whole video from Postgres
+    // took longer than the function limit. Short 206 replies let playback start
+    // at once and the player asks for the next range by itself.
+    const end = range ? Math.min(range.end, start + MEDIA_RANGE_MAX_BYTES - 1) : size - 1;
     if (range) {
         res.status(206);
         res.set('Content-Range', `bytes ${start}-${end}/${size}`);
