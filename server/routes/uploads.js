@@ -382,7 +382,9 @@ router.post('/url', asyncHandler(async (req, res) => {
         throw createHttpError(503, 'El almacenamiento remoto no esta configurado para este archivo.', 'uploads/not-configured');
     }
 
-    const publicUrl = publicObjectUrl(key);
+    // A public URL plays inline and its domain ignores <a download>, so a
+    // download always gets a signed URL that forces "attachment".
+    const publicUrl = req.body?.download ? '' : publicObjectUrl(key);
     const url = publicUrl || await signDownloadUrl({
         key,
         downloadName: req.body?.download ? (req.body?.fileName || parsed.fileName) : ''

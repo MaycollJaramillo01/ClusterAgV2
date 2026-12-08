@@ -210,8 +210,8 @@ const saveFile = (href, name) => {
     const link = document.createElement('a');
     link.href = href;
     link.download = name;
-    link.target = '_blank';
-    link.rel = 'noreferrer';
+    // No target=_blank: the click comes after an await, so Safari would block
+    // it as a popup. Same-tab is safe: blob/"attachment" URLs never navigate.
     document.body.appendChild(link);
     link.click();
     link.remove();
