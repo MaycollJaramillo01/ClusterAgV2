@@ -20628,16 +20628,10 @@ const TaskDetailModal = ({
     </svg>
   );
 
-  const downloadTicketAttachment = async (att) => {
-    const url = att.data || await resolveAttachmentUrl(att, { download: true });
-    if (!url) return;
-    const a = document.createElement("a");
-    a.href = url;
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    a.download = att.name;
-    a.click();
-  };
+  const downloadTicketAttachment = (att) =>
+    downloadAttachment(att).catch((error) =>
+      alert(error.message || "No se pudo descargar el archivo."),
+    );
 
   return (
     <>
@@ -21627,9 +21621,15 @@ const TaskDetailModal = ({
                   return (bytes / (1024 * 1024 * 1024)).toFixed(1) + " GB";
                 };
                 const openAttachment = async (att, download = false) => {
+                  if (download) {
+                    downloadAttachment(att).catch((error) =>
+                      alert(error.message || "No se pudo descargar el archivo."),
+                    );
+                    return;
+                  }
                   const url = att.data
-                    || (download ? "" : attachmentUrls[att.id])
-                    || await resolveAttachmentUrl(att, { download });
+                    || attachmentUrls[att.id]
+                    || await resolveAttachmentUrl(att);
                   if (!url) return;
                   const a = document.createElement("a");
                   a.href = url;
