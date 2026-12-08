@@ -206,6 +206,51 @@ export const resolveAttachmentUrl = async (attachment, { download = false } = {}
     return url;
 };
 
+const saveFile = (href, name) => {
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = name;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+};
+
+// A full GET of a database blob is over Vercel's response cap, so the file is
+// read in the same short ranges the video player uses, then saved.
+export const downloadAttachment = async (attachment) => {
+    const name = attachment?.name || 'archivo';
+    if (attachment?.key && attachment.storage === 'database') {
+        const url = attachmentMediaUrl(attachment);
+        const parts = [];
+        let start = 0;
+        let total = Number(attachment.size) || 0;
+        do {
+            const response = await fetch(url, { credentials: 'include', headers: { Range: `bytes=${start}-` } });
+            if (!response.ok) throw new Error('No se pudo descargar el archivo.');
+            const buffer = await response.arrayBuffer();
+            parts.push(buffer);
+            if (response.status !== 206 || !buffer.byteLength) break;
+            start += buffer.byteLength;
+            const size = Number(/\/(\d+)$/.exec(response.headers.get('content-range') || '')?.[1]);
+            if (size) total = size;
+        } while (start < total);
+        const objectUrl = URL.createObjectURL(new Blob(parts, { type: attachment.type || 'application/octet-stream' }));
+        saveFile(objectUrl, name);
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+        return;
+    }
+    const url = attachment?.data || await resolveAttachmentUrl(attachment, { download: true });
+    if (!url) throw new Error('No se pudo descargar el archivo.');
+    saveFile(url, name);
+};
+
+export const copyChatAttachment = ({ key, storage, clientId }) => apiFetch('/api/uploads/copy', {
+    method: 'POST',
+    body: JSON.stringify({ key, storage, clientId })
+});
+
 export const deleteStoredAttachment = async (key, storage = '') => {
     if (!key) return;
     try {

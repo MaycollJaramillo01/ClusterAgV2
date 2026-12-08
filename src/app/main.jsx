@@ -256,7 +256,9 @@ import {
   MAX_TASK_ATTACHMENTS,
   TASK_UPLOAD_COLLECTIONS,
   attachmentMediaUrl,
+  copyChatAttachment,
   deleteStoredAttachment,
+  downloadAttachment,
   fetchUploadStatus,
   fileToDataUrl,
   filesFromDrop,
@@ -7426,6 +7428,23 @@ function App() {
     if (attachments.some((a) => a && a.hasData && !a.data)) {
       const full = await fetchClientChatMessage(message.id);
       if (full?.attachments) attachments = full.attachments;
+    }
+    try {
+      // Stored files belong to their chat (the key names it): copy them first.
+      attachments = await Promise.all(
+        attachments.map(async (att) => {
+          if (!att?.key || att.key.startsWith(`chats/${targetClientId}/`)) return att;
+          const copy = await copyChatAttachment({
+            key: att.key,
+            storage: att.storage,
+            clientId: targetClientId,
+          });
+          return { ...att, key: copy.key, id: copy.id, url: undefined };
+        }),
+      );
+    } catch (error) {
+      alert(error.message || "No se pudo reenviar el archivo.");
+      return;
     }
     await addClientChatMessage({
       clientId: targetClientId,
@@ -16687,6 +16706,12 @@ const ClientChatView = ({
     }
   };
 
+  const saveChatAttachment = (att) => {
+    downloadAttachment(att).catch((error) =>
+      alert(error.message || "No se pudo descargar el archivo."),
+    );
+  };
+
   const renderAttachment = (
     att,
     { mine = false, authorName = "Usuario", avatarUrl = "", compact = false, onLoad } = {},
@@ -16733,14 +16758,22 @@ const ClientChatView = ({
     }
     if (src && isChatVideo(att.type)) {
       return (
-        <video
-          key={key}
-          src={src}
-          controls
-          preload="none"
-          playsInline
-          className="max-h-60 max-w-[300px] rounded-lg border border-slate-200 bg-black dark:border-white/10"
-        />
+        <div key={key} className="flex flex-col items-start gap-1">
+          <video
+            src={src}
+            controls
+            preload="none"
+            playsInline
+            className="max-h-60 max-w-[300px] rounded-lg border border-slate-200 bg-black dark:border-white/10"
+          />
+          <AstryxButton
+            label="Descargar"
+            icon={<Icon name="Download" size={14} />}
+            variant="ghost"
+            size="sm"
+            onClick={() => saveChatAttachment(att)}
+          />
+        </div>
       );
     }
     if (!src && att.hasData && typeof onLoad === "function") {
@@ -16762,6 +16795,11 @@ const ClientChatView = ({
         download={att.name}
         target="_blank"
         rel="noreferrer"
+        onClick={(event) => {
+          if (att.storage !== "database") return;
+          event.preventDefault();
+          saveChatAttachment(att);
+        }}
         className={`inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-white/10 dark:bg-slate-800 ${src ? "hover:bg-slate-50 dark:hover:bg-slate-700" : "opacity-60"}`}
       >
         <Icon name="Paperclip" size={14} className="shrink-0 text-slate-500" />

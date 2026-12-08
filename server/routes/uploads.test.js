@@ -306,6 +306,52 @@ test('chunked uploads assemble out of order and open ranges are capped for playe
     assert.deepEqual(Buffer.from(await tail.arrayBuffer()), bytes.subarray(capped));
 });
 
+test('forwarding copies a stored file into the target chat', async () => {
+    const bytes = Buffer.from('video reenviado');
+    await createRecord({
+        collectionName: 'clients',
+        recordId: 'client-forward-target',
+        payload: { name: 'Destino', managerId: '' }
+    });
+    await createRecord({
+        collectionName: 'chat_group_memberships',
+        recordId: 'client-forward-target',
+        payload: { clientId: 'client-forward-target', memberIds: ['editor-uploads'], updatedAt: nowIso() }
+    });
+    const signed = await request('/api/uploads/sign', {
+        token: editorToken,
+        method: 'POST',
+        body: { collectionName: 'client_chats', clientId: 'client-chat-upload', fileName: 'clip.mp4', contentType: 'video/mp4', size: bytes.length }
+    });
+    assert.equal(signed.status, 200);
+    const url = new URL(signed.payload.uploadUrl);
+    url.searchParams.set('part', '0');
+    await fetch(url, {
+        method: 'PUT',
+        headers: { cookie: `cluster_session=${editorToken}`, 'content-type': 'application/octet-stream' },
+        body: bytes
+    });
+
+    const copy = await request('/api/uploads/copy', {
+        token: editorToken,
+        method: 'POST',
+        body: { key: signed.payload.key, storage: 'database', clientId: 'client-forward-target' }
+    });
+    assert.equal(copy.status, 200);
+    assert.ok(copy.payload.key.startsWith('chats/client-forward-target/'));
+    const blob = await fetch(`${baseUrl}/api/uploads/blob?key=${encodeURIComponent(copy.payload.key)}`, {
+        headers: { cookie: `cluster_session=${editorToken}` }
+    });
+    assert.deepEqual(Buffer.from(await blob.arrayBuffer()), bytes);
+
+    const denied = await request('/api/uploads/copy', {
+        token: editorToken,
+        method: 'POST',
+        body: { key: signed.payload.key, storage: 'database', clientId: 'client-not-member' }
+    });
+    assert.notEqual(denied.status, 200);
+});
+
 test('collection lists page with offset and report hasMore', async () => {
     const all = await request('/api/collections/editing', { token: editorToken });
     assert.equal(all.status, 200);

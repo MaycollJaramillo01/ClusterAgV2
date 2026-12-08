@@ -1,4 +1,4 @@
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { env } from '../config/env.js';
 import { createHttpError } from './http.js';
@@ -55,6 +55,14 @@ export const signDownloadUrl = async ({ key, downloadName = '' }) => {
             : {})
     });
     return getSignedUrl(getClient(), command, { expiresIn: env.r2.downloadTtlSeconds });
+};
+
+export const copyObject = async (sourceKey, targetKey) => {
+    await getClient().send(new CopyObjectCommand({
+        Bucket: env.r2.bucket,
+        CopySource: `${env.r2.bucket}/${sourceKey}`,
+        Key: targetKey
+    }));
 };
 
 export const deleteObject = async (key) => {

@@ -18,7 +18,7 @@ import { getRecord } from '../lib/records.js';
 import { ensureChatClientAccess } from '../lib/chat-access.js';
 import { parseDmClientId } from '../lib/chat-groups.js';
 import { env } from '../config/env.js';
-import { deleteObject, getR2MaxFileBytes, isR2Configured, publicObjectUrl, signDownloadUrl, signUploadUrl } from '../lib/r2.js';
+import { copyObject, deleteObject, getR2MaxFileBytes, isR2Configured, publicObjectUrl, signDownloadUrl, signUploadUrl } from '../lib/r2.js';
 import { requireAuthenticatedUser } from '../lib/sessions.js';
 import { getRequestOrigin } from '../lib/request-origin.js';
 import { nowIso } from '../lib/time.js';
@@ -391,6 +391,41 @@ router.post('/url', asyncHandler(async (req, res) => {
         url,
         expiresIn: publicUrl ? 0 : 60 * 60
     });
+}));
+
+// Forwarding to another chat: the key names its chat, so the file is copied
+// under the target chat. Bytes stay inside Postgres / R2.
+router.post('/copy', asyncHandler(async (req, res) => {
+    const userRecord = requireAuthenticatedUser(req);
+    const key = String(req.body?.key || '').trim();
+    const clientId = String(req.body?.clientId || '').trim();
+    const parsed = parseObjectKey(key);
+    if (!parsed || !clientId) {
+        throw createHttpError(400, 'La clave del archivo no es valida.', 'attachment/invalid-key');
+    }
+    await authorizeAttachmentParent(userRecord, parsed, 'read');
+    await authorizeChatParent(userRecord, clientId, 'update');
+    const attachmentId = createRecordId().replace(/-/g, '').slice(0, 16);
+    const newKey = buildObjectKey({
+        collectionName: CHAT_ATTACHMENT_COLLECTION,
+        clientId,
+        attachmentId,
+        fileName: parsed.fileName
+    });
+    if (req.body?.storage === 'database') {
+        const source = await db('attachment_blobs').where({ key }).first('key');
+        if (!source) throw createHttpError(404, 'El archivo no existe.', 'attachment/not-found');
+        await db.raw(
+            `insert into attachment_blobs
+                (key, collection_name, parent_id, attachment_id, file_name, content_type, file_size, uploaded_by, created_at, file_data)
+             select ?, ?, ?, ?, file_name, content_type, file_size, ?, ?, file_data
+             from attachment_blobs where key = ?`,
+            [newKey, CHAT_ATTACHMENT_COLLECTION, clientId, attachmentId, String(userRecord.id), nowIso(), key]
+        );
+    } else {
+        await copyObject(key, newKey);
+    }
+    res.json({ key: newKey, id: attachmentId });
 }));
 
 router.post('/delete', asyncHandler(async (req, res) => {
