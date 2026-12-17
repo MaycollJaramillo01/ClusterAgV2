@@ -295,7 +295,7 @@ const runSync = async () => {
     if (!shouldPollNow() || collections.length === 0 || syncInFlight) return;
     syncInFlight = true;
     try {
-        await Promise.all(collections.map(syncCollection));
+        await syncCollections(collections);
     } catch (error) {
         registry.forEach((entry) => entry.listeners.forEach((listener) => listener.onError?.(error)));
     } finally {

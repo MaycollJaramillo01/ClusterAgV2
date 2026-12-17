@@ -1111,12 +1111,17 @@ router.get('/_sync', asyncHandler(async (req, res) => {
             || canUpdateOwnUser(userRecord, change.record)
         ));
     }
-    if (collections.includes('client_chats') && !canManageChatGroups(userRecord)) {
-        const access = await loadChatGroupAccess(userRecord);
+    const sharedChatCollections = ['chat_reactions', 'chat_pins']
+        .filter((collectionName) => collections.includes(collectionName));
+    const restrictClientChats = collections.includes('client_chats') && !canManageChatGroups(userRecord);
+    const chatAccess = (restrictClientChats || sharedChatCollections.length > 0)
+        ? await loadChatGroupAccess(userRecord)
+        : null;
+    if (chatAccess && restrictClientChats) {
         result.changes = result.changes.filter((change) => (
             change.collectionName !== 'client_chats'
             || !change.record
-            || access.clientIds.has(String(change.record.clientId || ''))
+            || chatAccess.clientIds.has(String(change.record.clientId || ''))
         ));
     }
     for (const collectionName of PRIVATE_CHAT_COLLECTIONS) {
@@ -1125,15 +1130,12 @@ router.get('/_sync', asyncHandler(async (req, res) => {
             change.collectionName !== collectionName || isOwnedChange(change, userRecord)
         ));
     }
-    const sharedChatCollections = ['chat_reactions', 'chat_pins']
-        .filter((collectionName) => collections.includes(collectionName));
-    if (sharedChatCollections.length > 0) {
-        const access = await loadChatGroupAccess(userRecord);
+    if (chatAccess && sharedChatCollections.length > 0) {
         result.changes = result.changes.filter((change) => (
             !sharedChatCollections.includes(change.collectionName)
             || (
                 change.record
-                && (access.canAccessAll || access.clientIds.has(String(change.record.clientId || '')))
+                && (chatAccess.canAccessAll || chatAccess.clientIds.has(String(change.record.clientId || '')))
             )
         ));
     }

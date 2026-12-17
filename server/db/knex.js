@@ -22,6 +22,11 @@ if (env.databaseClient === 'sqlite3') {
 // cliente no puede distinguirlo de "no hay datos" y dibuja la app vacia. Con
 // 8s falla dentro del limite de la funcion y devuelve un error de verdad.
 const CONNECTION_TIMEOUT_MS = 8000;
+// Cada sentencia tiene que terminar antes del maxDuration (30s) de la funcion,
+// incluso si antes se gastaron 8s esperando una conexion.
+const STATEMENT_TIMEOUT_MS = 12000;
+// Entre sondeos (5s o mas) la instancia no debe retener conexiones del pooler.
+const IDLE_TIMEOUT_MS = 1000;
 
 const config = env.databaseClient === 'pg'
     ? {
@@ -34,7 +39,16 @@ const config = env.databaseClient === 'pg'
         pool: {
             min: 0,
             max: 2,
-            acquireTimeoutMillis: CONNECTION_TIMEOUT_MS
+            acquireTimeoutMillis: CONNECTION_TIMEOUT_MS,
+            createTimeoutMillis: CONNECTION_TIMEOUT_MS,
+            idleTimeoutMillis: IDLE_TIMEOUT_MS,
+            afterCreate(conn, done) {
+                conn.query(
+                    'SELECT set_config($1, $2, false)',
+                    ['statement_timeout', String(STATEMENT_TIMEOUT_MS)],
+                    (error) => done(error, conn)
+                );
+            }
         }
     }
     : {

@@ -6,6 +6,25 @@ import {
     isDmParticipant
 } from './chat-groups.js';
 
+// El pool de Postgres en cada instancia tiene 2 conexiones. Abrir los siete
+// listados a la vez encola adquisiciones y, con consultas lentas, vence el
+// timeout antes de que les toque correr.
+const LIST_CONCURRENCY = 2;
+
+const mapWithConcurrency = async (jobs, concurrency) => {
+    const results = new Array(jobs.length);
+    let nextIndex = 0;
+    const workerCount = Math.min(concurrency, jobs.length);
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+        while (nextIndex < jobs.length) {
+            const index = nextIndex;
+            nextIndex += 1;
+            results[index] = await jobs[index]();
+        }
+    }));
+    return results;
+};
+
 export const loadChatGroupAccess = async (
     userRecord,
     messages = null,
@@ -16,15 +35,15 @@ export const loadChatGroupAccess = async (
     if (canAccessAll && !includeContext) {
         return { canAccessAll: true, clientIds: new Set(), context: null };
     }
-    const [clients, allMessages, membershipRecords, users, managers, editors, teamGroups] = await Promise.all([
-        listRecords({ collectionName: 'clients' }),
-        messages ? Promise.resolve(messages) : listRecords({ collectionName: 'client_chats' }),
-        listRecords({ collectionName: 'chat_group_memberships' }),
-        listRecords({ collectionName: 'users' }),
-        listRecords({ collectionName: 'managers' }),
-        listRecords({ collectionName: 'editors' }),
-        listRecords({ collectionName: 'team_groups' })
-    ]);
+    const [clients, allMessages, membershipRecords, users, managers, editors, teamGroups] = await mapWithConcurrency([
+        () => listRecords({ collectionName: 'clients' }),
+        () => (messages ? Promise.resolve(messages) : listRecords({ collectionName: 'client_chats' })),
+        () => listRecords({ collectionName: 'chat_group_memberships' }),
+        () => listRecords({ collectionName: 'users' }),
+        () => listRecords({ collectionName: 'managers' }),
+        () => listRecords({ collectionName: 'editors' }),
+        () => listRecords({ collectionName: 'team_groups' })
+    ], LIST_CONCURRENCY);
     const context = buildChatGroups({
         clients,
         messages: allMessages,
