@@ -15,8 +15,10 @@ import {
     requireAuthenticatedUser
 } from '../lib/sessions.js';
 import { ensureAuthUserRecord } from '../lib/users.js';
+import { findFirstRecordByEmail } from '../lib/records.js';
+import { hashPassword, verifyPassword, verifyPasswordOrDummy } from '../lib/passwords.js';
 import { verifyFirebaseIdToken } from '../lib/firebase-admin.js';
-import { getLocalGoogleCallbackUrl, getRequestOrigin, isLocalOrigin } from '../lib/request-origin.js';
+import { getLocalGoogleCallbackUrl, getRequestOrigin, isExpoHostingOrigin, isLocalOrigin } from '../lib/request-origin.js';
 
 const router = express.Router();
 
@@ -48,13 +50,49 @@ const renderPopupResult = (req, res, { ok, error = '' }) => {
     `);
 };
 
+const NATIVE_AUTH_PROTOCOLS = new Set(['clusteragency:', 'clusterag:']);
+
 const isNativeRedirect = (value = '') => {
     try {
         const target = new URL(value);
-        return target.protocol === 'clusteragency:';
+        if (NATIVE_AUTH_PROTOCOLS.has(target.protocol)) return true;
+        if (env.isProduction || target.protocol !== 'exp:') return false;
+        return isLocalOrigin(`${target.protocol}//${target.host}`);
     } catch {
         return false;
     }
+};
+
+const trustedWebAuthOrigins = () => new Set([
+    'http://localhost:8081',
+    'http://127.0.0.1:8081',
+    'http://localhost:19006',
+    'http://127.0.0.1:19006',
+    'https://clusterag-v2.vercel.app',
+    (() => {
+        try {
+            return env.appBaseUrl ? new URL(env.appBaseUrl).origin : '';
+        } catch {
+            return '';
+        }
+    })()
+].filter(Boolean));
+
+const isTrustedWebAuthRedirect = (value = '') => {
+    try {
+        const target = new URL(value);
+        if (target.protocol !== 'http:' && target.protocol !== 'https:') return false;
+        return trustedWebAuthOrigins().has(target.origin) || isExpoHostingOrigin(target.origin);
+    } catch {
+        return false;
+    }
+};
+
+const isAppAuthRedirect = (value = '') => isNativeRedirect(value) || isTrustedWebAuthRedirect(value);
+
+const resolveNativeRedirect = (value = '') => {
+    const requested = String(value || '').trim();
+    return isAppAuthRedirect(requested) ? requested : 'clusteragency://auth/google';
 };
 
 const resolveGoogleCallbackUrl = (req) => getLocalGoogleCallbackUrl(req) || env.google.callbackUrl;
@@ -103,11 +141,97 @@ const buildNativeGoogleToken = ({ profilePayload, email, state }) => signPayload
     exp: addMinutesToIso(5)
 }, env.sessionSecret);
 
+const passwordLoginError = () => createHttpError(
+    401,
+    'No se pudo iniciar sesión. Revisa el correo y la contraseña. Si es tu primer acceso, entra con Google o el enlace y crea la contraseña en Mi perfil.',
+    'auth/invalid-credentials'
+);
+
+const readPasswordRow = async (userRecordId = '') => {
+    if (!userRecordId) return null;
+    return db('auth_passwords').where({ user_record_id: userRecordId }).first();
+};
+
 router.get('/session', asyncHandler(async (req, res) => {
+    const userRecord = req.auth?.userRecord || null;
+    const passwordRow = userRecord ? await readPasswordRow(userRecord.id) : null;
     res.json({
         user: req.auth?.user || null,
-        profile: req.auth?.userRecord || null
+        profile: userRecord,
+        hasPassword: Boolean(passwordRow?.password_hash)
     });
+}));
+
+router.post('/password/login', asyncHandler(async (req, res) => {
+    const email = normalizeEmail(req.body?.email);
+    const password = String(req.body?.password || '');
+    if (!email || !password) {
+        throw createHttpError(400, 'Escribe el correo y la contraseña.', 'auth/missing-credentials');
+    }
+
+    const userRecord = await findFirstRecordByEmail({ collectionName: 'users', email });
+    const passwordRow = userRecord ? await readPasswordRow(userRecord.id) : null;
+    const matches = await verifyPasswordOrDummy(password, passwordRow?.password_hash || '');
+    if (!userRecord || userRecord.isActive === false || !matches) {
+        throw passwordLoginError();
+    }
+
+    const sessionToken = await createSession({ req, res, userRecord, provider: 'password' });
+    res.json({
+        ok: true,
+        sessionToken,
+        user: {
+            uid: userRecord.authUid || userRecord.id,
+            email: userRecord.email || '',
+            displayName: userRecord.name || '',
+            emailVerified: userRecord.emailVerified === true,
+            isAnonymous: false,
+            providerData: [{ providerId: 'password' }]
+        },
+        profile: userRecord,
+        hasPassword: true
+    });
+}));
+
+router.get('/password', asyncHandler(async (req, res) => {
+    const userRecord = requireAuthenticatedUser(req);
+    const passwordRow = await readPasswordRow(userRecord.id);
+    res.json({ hasPassword: Boolean(passwordRow?.password_hash) });
+}));
+
+router.post('/password', asyncHandler(async (req, res) => {
+    const userRecord = requireAuthenticatedUser(req);
+    const password = String(req.body?.password || '');
+    const confirmPassword = String(req.body?.confirmPassword || '');
+    const currentPassword = String(req.body?.currentPassword || '');
+    if (password !== confirmPassword) {
+        throw createHttpError(400, 'Las contraseñas no coinciden.', 'auth/password-mismatch');
+    }
+
+    const passwordRow = await readPasswordRow(userRecord.id);
+    if (passwordRow?.password_hash) {
+        const matches = await verifyPassword(currentPassword, passwordRow.password_hash);
+        if (!matches) {
+            throw createHttpError(401, 'La contraseña actual no es correcta.', 'auth/invalid-current-password');
+        }
+    }
+
+    const passwordHash = await hashPassword(password);
+    const stamp = nowIso();
+    if (passwordRow) {
+        await db('auth_passwords')
+            .where({ user_record_id: userRecord.id })
+            .update({ password_hash: passwordHash, updated_at: stamp });
+    } else {
+        await db('auth_passwords').insert({
+            user_record_id: userRecord.id,
+            password_hash: passwordHash,
+            created_at: stamp,
+            updated_at: stamp
+        });
+    }
+
+    res.json({ ok: true, hasPassword: true });
 }));
 
 router.post('/logout', asyncHandler(async (req, res) => {
@@ -168,9 +292,10 @@ router.post('/token/exchange', asyncHandler(async (req, res) => {
         throw createHttpError(400, 'El token inicial ya fue utilizado.', 'auth/invalid-custom-token');
     }
 
-    await createSession({ req, res, userRecord, provider: payload.provider || 'custom' });
+    const sessionToken = await createSession({ req, res, userRecord, provider: payload.provider || 'custom' });
     res.json({
         ok: true,
+        sessionToken,
         user: {
             uid: userRecord.authUid || userRecord.id,
             email: userRecord.email || '',
@@ -218,9 +343,10 @@ router.post('/firebase/session', asyncHandler(async (req, res) => {
         throw createHttpError(403, 'La cuenta esta inactiva.', 'auth/user-disabled');
     }
 
-    await createSession({ req, res, userRecord, provider });
+    const sessionToken = await createSession({ req, res, userRecord, provider });
     res.json({
         ok: true,
+        sessionToken,
         user: {
             uid: userRecord.authUid || userRecord.id,
             email: userRecord.email || '',
@@ -260,7 +386,7 @@ router.get('/google/native/start', asyncHandler(async (req, res) => {
     }
 
     const state = randomToken(24);
-    const redirectAfter = 'clusteragency://auth/google';
+    const redirectAfter = resolveNativeRedirect(req.query.redirect);
     await db('auth_oauth_states').insert({
         state,
         popup: false,
@@ -286,7 +412,7 @@ router.get('/google/native/result', asyncHandler(async (req, res) => {
     }
 
     const redirectAfter = String(stateRow.redirect_after || '');
-    if (!isNativeRedirect(redirectAfter)) {
+    if (!isAppAuthRedirect(redirectAfter)) {
         throw createHttpError(404, 'El retorno de Google no esta listo.', 'auth/pending-redirect');
     }
 
@@ -318,7 +444,7 @@ router.get('/google/callback', asyncHandler(async (req, res) => {
         throw createHttpError(400, 'El estado de Google no es valido.', 'auth/invalid-state');
     }
 
-    if (!isNativeRedirect(stateRow.redirect_after)) {
+    if (!isAppAuthRedirect(stateRow.redirect_after)) {
         await db('auth_oauth_states').where({ state }).delete();
     }
 
@@ -375,7 +501,7 @@ router.get('/google/callback', asyncHandler(async (req, res) => {
         throw createHttpError(403, 'La cuenta esta inactiva.', 'auth/user-disabled');
     }
 
-    if (isNativeRedirect(stateRow.redirect_after)) {
+    if (isAppAuthRedirect(stateRow.redirect_after)) {
         const token = buildNativeGoogleToken({ profilePayload, email, state });
         await db('auth_oauth_states')
             .where({ state })

@@ -2443,7 +2443,9 @@ function App() {
   const dailyCaptureRef = useRef(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
   const [isSendingLoginLink, setIsSendingLoginLink] = useState(false);
+  const [isSigningInWithPassword, setIsSigningInWithPassword] = useState(false);
   const [hasSeededManagementDirectory, setHasSeededManagementDirectory] =
     useState(false);
   const [hasRecoveredManagerDirectory, setHasRecoveredManagerDirectory] =
@@ -5654,6 +5656,35 @@ function App() {
     }
   };
 
+  const handlePasswordSignIn = async (event) => {
+    event?.preventDefault();
+    const normalizedEmail = normalizeEmail(loginEmail);
+    if (!normalizedEmail || !loginPassword) {
+      showToast("Escribe tu correo y tu contraseña", "error");
+      return;
+    }
+
+    setIsSigningInWithPassword(true);
+    try {
+      await apiFetch("/api/auth/password/login", {
+        method: "POST",
+        body: JSON.stringify({
+          email: normalizedEmail,
+          password: loginPassword,
+        }),
+      });
+      setLoginPassword("");
+      if (auth?.refreshSession) await auth.refreshSession();
+      else window.location.reload();
+      showToast("Sesión iniciada");
+    } catch (error) {
+      console.error(error);
+      showToast(error?.message || "No se pudo iniciar sesión con contraseña", "error");
+    } finally {
+      setIsSigningInWithPassword(false);
+    }
+  };
+
   const handleEmailLinkSignIn = async (event) => {
     event?.preventDefault();
     if (!auth) return;
@@ -8371,9 +8402,13 @@ function App() {
           onGoogleSignIn={handleGoogleSignIn}
           isSigningIn={isSigningIn}
           email={loginEmail}
+          password={loginPassword}
           onEmailChange={setLoginEmail}
+          onPasswordChange={setLoginPassword}
+          onPasswordSubmit={handlePasswordSignIn}
           onEmailSubmit={handleEmailLinkSignIn}
           isSendingLoginLink={isSendingLoginLink}
+          isSigningInWithPassword={isSigningInWithPassword}
         />
       </>
     );
@@ -9108,6 +9143,18 @@ function App() {
                 ""
               }
               onSave={updateMyProfile}
+              onSavePassword={async (payload) => {
+                try {
+                  await apiFetch("/api/auth/password", {
+                    method: "POST",
+                    body: JSON.stringify(payload),
+                  });
+                  showToast("Contraseña guardada");
+                } catch (error) {
+                  showToast(error?.message || "No se pudo guardar la contraseña", "error");
+                  throw error;
+                }
+              }}
               tasks={editingTasks}
               accountTasks={accountTasks}
               managementTasks={managementTasks}
@@ -10016,9 +10063,13 @@ const LoginScreen = ({
   onGoogleSignIn,
   isSigningIn,
   email,
+  password,
   onEmailChange,
+  onPasswordChange,
+  onPasswordSubmit,
   onEmailSubmit,
   isSendingLoginLink,
+  isSigningInWithPassword,
   isDark,
   onToggleTheme,
 }) => (
@@ -10093,7 +10144,7 @@ const LoginScreen = ({
 
             <Divider label="O usa tu correo" />
 
-            <VStack as="form" gap={4} onSubmit={onEmailSubmit} noValidate>
+            <VStack as="form" gap={4} onSubmit={onPasswordSubmit} noValidate>
               <TextInput
                 type="email"
                 label="Correo electrónico"
@@ -10103,8 +10154,19 @@ const LoginScreen = ({
                 placeholder="nombre@empresa.com"
                 autoComplete="email"
                 inputMode="email"
-                enterKeyHint="send"
+                enterKeyHint="next"
                 startIcon={<Icon name="Mail" size={16} />}
+                size="lg"
+              />
+              <TextInput
+                type="password"
+                label="Contraseña"
+                htmlName="password"
+                value={password || ""}
+                onChange={(value) => onPasswordChange(value)}
+                placeholder="Tu contraseña"
+                autoComplete="current-password"
+                enterKeyHint="go"
                 size="lg"
               />
               <AstryxButton
@@ -10112,10 +10174,20 @@ const LoginScreen = ({
                 variant="primary"
                 size="lg"
                 width="100%"
+                label={isSigningInWithPassword ? "Entrando" : "Entrar con contraseña"}
+                isLoading={isSigningInWithPassword}
+                isDisabled={isSigningIn || isSendingLoginLink}
+              />
+              <AstryxButton
+                type="button"
+                variant="secondary"
+                size="lg"
+                width="100%"
                 label={isSendingLoginLink ? "Enviando enlace" : "Enviar enlace de acceso"}
                 icon={<Icon name="Send" size={16} />}
                 isLoading={isSendingLoginLink}
-                isDisabled={isSigningIn}
+                isDisabled={isSigningIn || isSigningInWithPassword}
+                onClick={onEmailSubmit}
               />
             </VStack>
 
@@ -11060,6 +11132,7 @@ const ProfileSettingsView = ({
   profile,
   roleLabel,
   onSave,
+  onSavePassword,
   tasks = [],
   accountTasks = [],
   managementTasks = [],
@@ -11120,6 +11193,53 @@ const ProfileSettingsView = ({
       themePalette,
       themeMode: isDark ? "dark" : "light",
     });
+  };
+
+  const [hasPassword, setHasPassword] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [nextPassword, setNextPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [isSavingPassword, setIsSavingPassword] = useState(false);
+
+  useEffect(() => {
+    if (!profile?.id) return undefined;
+    let cancelled = false;
+    apiFetch("/api/auth/password")
+      .then((payload) => {
+        if (!cancelled) setHasPassword(payload?.hasPassword === true);
+      })
+      .catch(() => {
+        if (!cancelled) setHasPassword(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile?.id]);
+
+  const handlePasswordSubmit = async (event) => {
+    event.preventDefault();
+    if (nextPassword.length < 8) {
+      return;
+    }
+    if (nextPassword !== confirmPassword) {
+      return;
+    }
+    setIsSavingPassword(true);
+    try {
+      await onSavePassword?.({
+        currentPassword,
+        password: nextPassword,
+        confirmPassword,
+      });
+      setHasPassword(true);
+      setCurrentPassword("");
+      setNextPassword("");
+      setConfirmPassword("");
+    } catch {
+      // El aviso lo muestra la vista principal.
+    } finally {
+      setIsSavingPassword(false);
+    }
   };
 
   const displayName = profile?.name?.trim() || "Usuario";
@@ -11287,6 +11407,55 @@ const ProfileSettingsView = ({
                   Guardar perfil y preferencias
                 </Button>
               </form>
+
+              <VStack as="form" gap={4} className="profile-panel profile-form" onSubmit={handlePasswordSubmit}>
+                <div className="profile-section-heading">
+                  <div>
+                    <p>Acceso</p>
+                    <h3>{hasPassword ? "Cambiar contraseña" : "Crear contraseña"}</h3>
+                  </div>
+                  <Icon name="ShieldCheck" size={21} />
+                </div>
+                <Text color="secondary">
+                  {hasPassword
+                    ? "Usa esta contraseña para entrar con tu correo."
+                    : "Crea tu primera contraseña para entrar después con correo y contraseña."}
+                </Text>
+                {hasPassword ? (
+                  <TextInput
+                    type="password"
+                    label="Contraseña actual"
+                    value={currentPassword}
+                    onChange={setCurrentPassword}
+                    autoComplete="current-password"
+                    size="lg"
+                  />
+                ) : null}
+                <TextInput
+                  type="password"
+                  label="Nueva contraseña"
+                  value={nextPassword}
+                  onChange={setNextPassword}
+                  autoComplete="new-password"
+                  size="lg"
+                />
+                <TextInput
+                  type="password"
+                  label="Confirmar contraseña"
+                  value={confirmPassword}
+                  onChange={setConfirmPassword}
+                  autoComplete="new-password"
+                  size="lg"
+                />
+                <AstryxButton
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  width="100%"
+                  label={hasPassword ? "Actualizar contraseña" : "Guardar contraseña"}
+                  isLoading={isSavingPassword}
+                />
+              </VStack>
             </main>
 
             <aside className="profile-side-column">

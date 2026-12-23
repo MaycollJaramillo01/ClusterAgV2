@@ -1,32 +1,29 @@
-# App Movil con Capacitor
+# App móvil
 
-Este proyecto ya esta preparado para generar apps nativas con Capacitor usando la app web de `public/`.
+ClusterAG está migrando a Expo (`apps/expo`) para compartir código entre web, iOS y Android.
 
-## Comandos
+## Expo (nuevo)
+
+```bash
+npm run dev
+npm run dev:expo
+```
+
+- Web: `http://localhost:8081`
+- iOS/Android: development build con `npx expo run:ios` o `npx expo run:android` dentro de `apps/expo`
+- Scheme: `clusterag://auth/google`
+
+La sesión nativa usa `Authorization: Bearer` además de la cookie del SPA actual.
+
+## Capacitor (actual, hasta el corte)
+
+El proyecto Capacitor sigue disponible mientras Expo alcanza paridad y se publica en las tiendas.
 
 ```bash
 npm run build
 npm run mobile:sync
-```
-
-Android:
-
-```bash
 npm run mobile:android
-```
-
-iOS:
-
-```bash
 npm run mobile:ios
 ```
 
-## Requisitos
-
-- Android requiere Android Studio, Android SDK y `ANDROID_HOME` configurado.
-- iOS requiere macOS con Xcode.
-- Despues de cambiar archivos web, ejecutar `npm run mobile:sync` para copiar los cambios a `android/` e `ios/`.
-
-## Backend
-
-La app movil usa `https://clusterag.vercel.app` como backend desde `app-config.js`. Si cambia el dominio de produccion, actualizar `window.__cluster_api_base_url`.
+No retires `ios/`, `android/` ni los scripts `mobile:*` hasta que las tiendas publiquen la app Expo.

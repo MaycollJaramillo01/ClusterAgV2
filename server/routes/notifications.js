@@ -22,7 +22,9 @@ const NOTIFICATION_TYPES = new Set([
     'task_updated',
     'video_ready',
     'video_approved',
-    'video_rejected'
+    'video_rejected',
+    'correction_requested',
+    'review_requested'
 ]);
 const RECIPIENT_COLLECTIONS = ['users', 'managers', 'editors'];
 const TASK_COLLECTION_BY_TYPE = {
@@ -86,7 +88,9 @@ const notificationTitle = (type) => ({
     client_priority: 'Cambio de prioridad',
     video_ready: 'Video listo para revisar',
     video_approved: 'Video aprobado',
-    video_rejected: 'Video rechazado'
+    video_rejected: 'Video rechazado',
+    correction_requested: 'Corrección solicitada',
+    review_requested: 'Revisión solicitada'
 }[type] || 'Notificación');
 
 const notificationBody = ({ type, actorName, taskTitle, clientName, priorityLabel }) => {
@@ -102,6 +106,8 @@ const notificationBody = ({ type, actorName, taskTitle, clientName, priorityLabe
     if (type === 'video_ready') return `${actorLabel} subió el video editado de: ${task}`;
     if (type === 'video_approved') return `${actorLabel} aprobó el video de: ${task}`;
     if (type === 'video_rejected') return `${actorLabel} rechazó el video de: ${task}`;
+    if (type === 'correction_requested') return `${actorLabel} solicitó una corrección en: ${task}`;
+    if (type === 'review_requested') return `${actorLabel} solicitó revisión de: ${task}`;
     return 'Tienes una notificación nueva.';
 };
 
@@ -227,6 +233,14 @@ export const buildEmail = ({ type, senderName, taskTitle, taskType, comment, app
         subject = `✅ Video aprobado: ${taskTitle}`;
         heading = 'Video aprobado';
         body = `<strong>${escapeHtml(senderName)}</strong> aprobó el video de la tarea <strong>"${escapeHtml(taskTitle)}"</strong>. La tarea pasó a estado aprobado.`;
+    } else if (type === 'review_requested') {
+        subject = `👀 Revisión solicitada: ${taskTitle}`;
+        heading = 'Revisión solicitada';
+        body = `<strong>${escapeHtml(senderName)}</strong> pidió que revises <strong>"${escapeHtml(taskTitle)}"</strong>. Abre la tarea para aprobar o solicitar una corrección.`;
+    } else if (type === 'correction_requested') {
+        subject = `✏️ Corrección solicitada: ${taskTitle}`;
+        heading = 'Corrección solicitada';
+        body = `<strong>${escapeHtml(senderName)}</strong> solicitó una corrección en <strong>"${escapeHtml(taskTitle)}"</strong>. Borra el video anterior y sube la nueva entrega.`;
     } else if (type === 'video_rejected') {
         subject = `⛔ Video rechazado: ${taskTitle}`;
         heading = 'Video rechazado';
@@ -321,12 +335,14 @@ router.post('/send', asyncHandler(async (req, res) => {
             || type === 'video_ready'
             || type === 'video_approved'
             || type === 'video_rejected'
+            || type === 'correction_requested'
+            || type === 'review_requested'
         ) {
             const participantIds = await collectTaskParticipantIds(task);
             if (!participantIds.includes(String(recipient.id))) {
                 throw createHttpError(403, 'El destinatario no esta asignado a esta tarea.', 'notifications/resource-mismatch');
             }
-            if (type === 'video_ready') {
+            if (type === 'video_ready' || type === 'review_requested') {
                 if (!task.accountId) {
                     throw createHttpError(403, 'La tarea no tiene account asignado.', 'notifications/resource-mismatch');
                 }

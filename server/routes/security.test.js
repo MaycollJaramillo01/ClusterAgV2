@@ -62,11 +62,12 @@ const createToken = async (userId) => {
     return token;
 };
 
-const request = async (pathname, { token, method = 'GET', body, origin } = {}) => {
+const request = async (pathname, { token, bearer, method = 'GET', body, origin } = {}) => {
     const response = await fetch(`${baseUrl}${pathname}`, {
         method,
         headers: {
             ...(token ? { cookie: `cluster_session=${token}` } : {}),
+            ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
             ...(origin ? { origin } : {}),
             ...(body === undefined ? {} : { 'content-type': 'application/json' })
         },
@@ -372,10 +373,16 @@ test('native login tokens are single-use and reusable refresh tokens are rejecte
         created_at: nowIso()
     });
 
-    assert.equal((await request('/api/auth/token/exchange', {
+    const exchanged = await request('/api/auth/token/exchange', {
         method: 'POST',
         body: { token: nativeToken }
-    })).status, 200);
+    });
+    assert.equal(exchanged.status, 200);
+    assert.equal(typeof exchanged.payload?.sessionToken, 'string');
+    assert.ok(exchanged.payload.sessionToken.length > 20);
+    assert.equal((await request('/api/auth/session', {
+        bearer: exchanged.payload.sessionToken
+    })).payload?.user?.email, 'viewer@example.test');
     assert.equal((await request('/api/auth/token/exchange', {
         method: 'POST',
         body: { token: nativeToken }

@@ -1,6 +1,6 @@
 import { env } from '../config/env.js';
 import { createHttpError } from './http.js';
-import { getRequestOrigin, isLocalOrigin } from './request-origin.js';
+import { getRequestOrigin, isExpoHostingOrigin, isLocalOrigin } from './request-origin.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -17,13 +17,18 @@ const configuredOrigins = () => new Set([
     'capacitor://localhost',
     'ionic://localhost',
     'http://localhost',
-    'https://localhost'
+    'https://localhost',
+    'http://localhost:8081',
+    'http://127.0.0.1:8081',
+    'http://localhost:19006',
+    'http://127.0.0.1:19006'
 ].filter(Boolean));
 
 export const isTrustedRequestOrigin = (req, origin = req.get?.('origin')) => {
     const normalizedOrigin = normalizeOrigin(origin);
     if (!normalizedOrigin) return false;
     if (configuredOrigins().has(normalizedOrigin)) return true;
+    if (isExpoHostingOrigin(normalizedOrigin)) return true;
 
     const requestOrigin = normalizeOrigin(getRequestOrigin(req));
     if (requestOrigin && normalizedOrigin === requestOrigin) return true;

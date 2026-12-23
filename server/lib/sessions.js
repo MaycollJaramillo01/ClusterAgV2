@@ -84,6 +84,16 @@ const buildSessionContext = ({ sessionToken = '', provider = 'password', expires
     user: buildAuthUser({ userRecord, provider })
 });
 
+const readBearerToken = (req) => {
+    const header = String(req.get?.('authorization') || req.headers?.authorization || '');
+    const match = header.match(/^Bearer\s+(\S+)/i);
+    return match ? match[1].trim() : '';
+};
+
+export const readSessionToken = (req) => (
+    String(req.cookies?.[env.sessionCookieName] || '').trim() || readBearerToken(req)
+);
+
 export const createSession = async ({ req, res, userRecord, provider = 'password' }) => {
     const stamp = nowIso();
     const expiresAt = addHoursToIso(env.sessionTtlHours);
@@ -121,7 +131,7 @@ export const createSession = async ({ req, res, userRecord, provider = 'password
 };
 
 export const clearSession = async ({ req, res }) => {
-    const sessionToken = req.cookies?.[env.sessionCookieName];
+    const sessionToken = readSessionToken(req);
     if (sessionToken) {
         await markUserDisconnectedAt({
             userRecordId: req.auth?.userRecord?.id,
@@ -179,7 +189,7 @@ export const listOnlineUserIds = async ({
 };
 
 export const attachSession = async (req, res, next) => {
-    const sessionToken = req.cookies?.[env.sessionCookieName];
+    const sessionToken = readSessionToken(req);
     req.auth = {
         sessionId: '',
         session: null,

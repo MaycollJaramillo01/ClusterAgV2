@@ -375,8 +375,24 @@ export const getStatusTimestampPatch = (
       patch.editorDueDateAtCompletion = normalizeDateOnlyString(task.date);
     }
     if (isReturnedToEditing && task.editorCompletedAt) {
-      patch.editorReworkCount = Number(task.editorReworkCount || 0) + 1;
+      const nextCount = Number(task.editorReworkCount || task.correctionCount || 0) + 1;
+      patch.editorReworkCount = nextCount;
+      patch.correctionCount = nextCount;
       patch.lastEditorReworkAt = stamp;
+      patch.mustReplaceEditedVideo = true;
+      patch.isCorrection = true;
+    }
+  }
+  if (workflowType !== "editing" && workflowType !== "management") {
+    const isReturnedToAccount =
+      ["aprobacion_interna", "aprobado_internamente", "publicado"].includes(String(task.status || "")) &&
+      newStatus === "por_disenar";
+    if (isReturnedToAccount) {
+      const nextCount = Number(task.accountReworkCount || task.correctionCount || 0) + 1;
+      patch.accountReworkCount = nextCount;
+      patch.correctionCount = nextCount;
+      patch.lastAccountReworkAt = stamp;
+      patch.isCorrection = true;
     }
   }
   Object.assign(patch, appendStageTransition({

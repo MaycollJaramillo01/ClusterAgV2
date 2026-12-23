@@ -215,6 +215,18 @@ const ensurePolicyAcceptanceTable = async (database) => {
     });
 };
 
+const ensureAuthPasswordsTable = async (database) => {
+    const exists = await database.schema.hasTable('auth_passwords');
+    if (exists) return;
+
+    await database.schema.createTable('auth_passwords', (table) => {
+        table.string('user_record_id', 120).primary();
+        table.text('password_hash').notNullable();
+        table.string('created_at', 40).notNullable();
+        table.string('updated_at', 40).notNullable();
+    });
+};
+
 const ensureOauthStatesTable = async (database) => {
     const exists = await database.schema.hasTable('auth_oauth_states');
     if (!exists) {
@@ -297,5 +309,6 @@ export const migrateDatabase = async () => {
         await runMigration(database, '005_unique_user_identity', () => ensureIdentityUniqueIndexes(database));
         await runMigration(database, '006_internal_activity_and_attachments', () => ensureInternalActivityTables(database));
         await runMigration(database, '007_policy_acceptances', () => ensurePolicyAcceptanceTable(database));
+        await runMigration(database, '008_auth_passwords', () => ensureAuthPasswordsTable(database));
     });
 };

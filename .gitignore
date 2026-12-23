@@ -24,8 +24,15 @@ src/styles/tailwind.generated.css
 .env.local
 .tmp/*.sqlite
 .tmp/*.sqlite-*
+/apps
+/apps/*
+apps/expo/
 
 .vercel
+apps/expo/node_modules/
+apps/expo/.expo/
+apps/expo/dist/
+apps/expo/.env
 
 # Astryx theme editor previews (rebuilt by `astryx experimental theme editor show`)
 themes/*/*.png

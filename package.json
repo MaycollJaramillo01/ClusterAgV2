@@ -17,6 +17,8 @@
     "r2:cors": "node scripts/apply-r2-cors.mjs",
     "r2:cors:dry-run": "node scripts/apply-r2-cors.mjs --dry-run",
     "dev": "node server/index.js",
+    "dev:expo": "npm --prefix apps/expo run web",
+    "typecheck:expo": "npm --prefix apps/expo run typecheck",
     "start": "node server/index.js",
     "mobile:sync": "npm run build && cap sync",
     "mobile:android": "npm run mobile:sync && cap open android",

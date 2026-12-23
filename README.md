@@ -31,6 +31,15 @@ El acceso es por invitacion: una identidad de Google o Firebase que no exista pr
 - `npm run check:kpi`: valida calculos KPI y ranking.
 - `npm run check:polling`: valida la sincronizacion adaptativa.
 - `npm run db:cleanup:dry-run`: calcula la limpieza segura del historial sin modificar datos.
+- `npm run dev:expo`: abre la app Expo web (`apps/expo`) contra el API local. Arranca antes `npm run dev`.
+
+## App Expo (web + iOS + Android)
+
+La migración vive en `apps/expo`. El SPA actual y Capacitor siguen en producción hasta el corte. El API acepta cookie `cluster_session` y `Authorization: Bearer` para los clientes Expo.
+
+1. Copia `apps/expo/.env.example` a `apps/expo/.env`.
+2. Ejecuta `npm run dev`.
+3. Ejecuta `npm run dev:expo` y abre `http://localhost:8081`.
 
 El KPI de Inicio y Rendimiento usa el mismo periodo (inicio del mes hasta hoy,
 hora de Honduras) y consolida las tareas asignadas de Accounts, Edicion y Gestion.

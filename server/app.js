@@ -12,7 +12,7 @@ import notificationRoutes from './routes/notifications.js';
 import directoryRoutes from './routes/directory.js';
 import callsRoutes from './routes/calls.js';
 import pushRoutes from './routes/push.js';
-import { getRequestOrigin, isLocalOrigin } from './lib/request-origin.js';
+import { getRequestOrigin, isExpoHostingOrigin, isLocalOrigin } from './lib/request-origin.js';
 import reportsRouter from './routes/reports.js';
 import chatGroupRoutes from './routes/chat-groups.js';
 import uploadRoutes from './routes/uploads.js';
@@ -59,14 +59,19 @@ export const createApp = async () => {
         'https://localhost',
         'http://127.0.0.1',
         'http://127.0.0.1:3000',
-        'http://localhost:3000'
+        'http://localhost:3000',
+        'http://127.0.0.1:8081',
+        'http://localhost:8081',
+        'http://127.0.0.1:19006',
+        'http://localhost:19006'
     ].filter(Boolean));
 
     app.use((req, res, next) => {
         const origin = req.get('origin');
-        if (origin && (allowedCorsOrigins.has(origin) || isTrustedRequestOrigin(req, origin))) {
+        if (origin && (allowedCorsOrigins.has(origin) || isExpoHostingOrigin(origin) || isTrustedRequestOrigin(req, origin))) {
             res.set('Access-Control-Allow-Origin', origin);
             res.set('Access-Control-Allow-Credentials', 'true');
+            res.set('Cross-Origin-Resource-Policy', 'cross-origin');
             res.set('Vary', 'Origin');
         }
         res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -88,6 +93,28 @@ export const createApp = async () => {
 
     app.get('/api/health', (_req, res) => {
         res.json({ ok: true, appId: env.appId });
+    });
+
+    app.get('/api/config', (req, res) => {
+        const requestOrigin = getRequestOrigin(req);
+        const apiBaseUrl = isLocalOrigin(requestOrigin) ? '' : (env.appBaseUrl || '');
+        const firebaseConfig = env.firebase.apiKey && env.firebase.appId
+            ? {
+                apiKey: env.firebase.apiKey,
+                authDomain: env.firebase.authDomain,
+                projectId: env.firebase.projectId,
+                storageBucket: env.firebase.storageBucket,
+                messagingSenderId: env.firebase.messagingSenderId,
+                appId: env.firebase.appId,
+                ...(env.firebase.measurementId ? { measurementId: env.firebase.measurementId } : {})
+            }
+            : null;
+        res.set('Cache-Control', 'no-store');
+        res.json({
+            appId: env.appId,
+            apiBaseUrl,
+            firebase: firebaseConfig
+        });
     });
 
     app.get('/app-config.js', (req, res) => {
@@ -119,7 +146,21 @@ export const createApp = async () => {
         ].join('\n'));
     });
 
-    app.use('/api/auth', rateLimit({ windowMs: 15 * 60_000, max: 60, keyPrefix: 'auth' }), authRoutes);
+    const authRateLimit = rateLimit({ windowMs: 15 * 60_000, max: 60, keyPrefix: 'auth' });
+    app.use('/api/auth', (req, res, next) => {
+        const path = String(req.path || '');
+        const isAuthPoll = req.method === 'GET' && (
+            path === '/session'
+            || path === '/google/native/result'
+            || path.endsWith('/session')
+            || path.endsWith('/google/native/result')
+        );
+        if (isAuthPoll) {
+            next();
+            return;
+        }
+        authRateLimit(req, res, next);
+    }, authRoutes);
     app.use('/api/collections', rateLimit({ windowMs: 60_000, max: 300, keyPrefix: 'collections' }), collectionRoutes);
     app.use('/api/cron', cronRoutes);
     app.use('/api/notifications', rateLimit({ windowMs: 10 * 60_000, max: 30, keyPrefix: 'notifications' }), notificationRoutes);

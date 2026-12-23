@@ -68,7 +68,9 @@ const KANBAN_STATUS_PATCH_FIELDS = new Set([
     'closedAt', 'editorCompletedAt', 'editorCompletedByUserId',
     'editorOwnerAtCompletionId', 'editorAssigneeUserAtCompletionId',
     'editorAssigneesAtCompletion', 'editorDueDateAtCompletion',
-    'editorReworkCount', 'lastEditorReworkAt', 'stageLog'
+    'editorReworkCount', 'lastEditorReworkAt', 'stageLog',
+    'correctionCount', 'mustReplaceEditedVideo', 'isCorrection',
+    'accountReworkCount', 'lastAccountReworkAt'
 ]);
 const BATCH_COLLECTIONS = new Set([
     'clients',
